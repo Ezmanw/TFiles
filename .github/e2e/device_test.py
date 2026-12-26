@@ -3,6 +3,7 @@ import re
 import subprocess
 import sys
 import time
+import zipfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -158,6 +159,32 @@ def installs_silently_with_shizuku():
     shoot("installed")
 
 
+def extracts_and_installs_a_shared_zip():
+    adb("uninstall", SAMPLE)
+    with zipfile.ZipFile("apk/shared.zip", "w", zipfile.ZIP_DEFLATED) as file:
+        file.write("apk/TFiles-debug.apk", "from-zip.apk")
+    adb("push", "apk/shared.zip", "/sdcard/Documents/shared.zip")
+    shell("content call --uri content://media --method scan_file --arg /sdcard/Documents/shared.zip", check=False)
+    row = shell("content query --uri content://media/external/file --projection _id --where \"_display_name='shared.zip'\"")
+    number = re.search(r"_id=(\d+)", row).group(1)
+    shell("am start -W -a android.intent.action.SEND -t application/zip --grant-read-uri-permission "
+          f"--eu android.intent.extra.STREAM content://media/external/file/{number} -n {APP}/.MainActivity")
+    find("Extract shared.zip")
+    tap("Straight into Downloads")
+    tap("Install apps when done")
+    shoot("extract")
+    tap("Extract and install")
+    wait_until("the app from the zip is installed", lambda: installed(SAMPLE))
+    assert "from-zip.apk" in shell("ls /sdcard/Download")
+    find("from-zip.apk")
+
+
+def hides_folders():
+    tap(r"Folders · \d+")
+    wait_until("the folders are hidden", lambda: not any(label(n) == "Stuff" for n in nodes()))
+    shoot("folders-hidden")
+
+
 def survives():
     crashes = shell("logcat -d -b crash")
     (OUT / "crashes.txt").write_text(crashes)
@@ -169,7 +196,8 @@ shell(f"appops set {APP} MANAGE_EXTERNAL_STORAGE allow")
 failed = []
 for step in [
     starts_in_downloads_newest_first, reopening_keeps_one_copy, new_files_appear_live, installs_through_android,
-    connects_to_shizuku, reads_and_writes_app_data, installs_silently_with_shizuku, survives,
+    connects_to_shizuku, reads_and_writes_app_data, installs_silently_with_shizuku,
+    extracts_and_installs_a_shared_zip, hides_folders, survives,
 ]:
     try:
         step()

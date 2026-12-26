@@ -4,11 +4,13 @@ import dev.tfiles.app.data.FileItem
 import dev.tfiles.app.data.Fs
 import dev.tfiles.app.data.FsRouter
 import dev.tfiles.app.data.isInside
+import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.util.UUID
 import java.util.zip.ZipEntry
-import java.util.zip.ZipInputStream
+import java.util.zip.ZipException
+import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
 
 enum class Conflict { KeepBoth, Replace, Skip }
@@ -179,37 +181,54 @@ class FileOps(private val route: (String) -> Fs = FsRouter::of) {
         out.closeEntry()
     }
 
-    /** Extracts into a new folder named after the archive, so nothing existing is overwritten. */
-    fun unzip(archive: String, targetDir: String, progress: Progress): String {
-        val root = uniquePath(join(targetDir, stem(nameOf(archive))))
-        if (!route(root).mkdir(root)) throw IOException("Can't create ${nameOf(root)}")
+    /**
+     * Extracts into a new folder called [folderName], or right into [targetDir] when that's null.
+     * Nothing existing is ever overwritten: whatever clashes gets a new name. Returns the files.
+     */
+    fun unzip(archive: File, targetDir: String, folderName: String?, progress: Progress): List<String> {
+        // Everything made directly inside targetDir, by its name in the archive. Undone on failure.
+        val made = LinkedHashMap<String, String>()
+        val files = LinkedHashSet<String>()
         try {
-            var entries = 0
-            ZipInputStream(route(archive).read(archive).buffered(1 shl 18)).use { zip ->
-                while (true) {
-                    val entry = zip.nextEntry ?: break
-                    entries++
+            openZip(archive).use { zip ->
+                if (zip.size() == 0) throw IOException("This zip is empty")
+                val root = folderName?.let { name ->
+                    uniquePath(join(targetDir, name)).also {
+                        if (!route(it).mkdir(it)) throw IOException("Can't create $name")
+                        made[""] = it
+                    }
+                }
+                for (entry in zip.entries()) {
                     val parts = entry.name.replace('\\', '/').split('/').filter { it.isNotEmpty() && it != "." }
                     // An entry like "../../x" would land outside the folder being extracted into.
-                    if (".." in parts) throw IOException("This archive contains unsafe paths")
+                    if (".." in parts) throw IOException("This zip contains unsafe paths")
                     if (parts.isEmpty()) continue
-                    var folder = root
-                    val folders = if (entry.isDirectory) parts else parts.dropLast(1)
-                    for (part in folders) {
-                        folder = join(folder, part)
-                        if (!exists(folder) && !route(folder).mkdir(folder)) throw IOException("Can't create $part")
-                    }
+                    val top = if (root != null) join(root, parts[0]) else made.getOrPut(parts[0]) { uniquePath(join(targetDir, parts[0])) }
+                    val path = parts.drop(1).fold(top, ::join)
+                    makeFolders(if (entry.isDirectory) path else parentOf(path), root ?: targetDir)
                     if (!entry.isDirectory) {
-                        writeSafely(zip, join(folder, parts.last()), entry.time.takeIf { it > 0 }, progress)
+                        zip.getInputStream(entry).use { writeSafely(it, path, entry.time.takeIf { it > 0 }, progress) }
+                        files += path
                     }
                 }
             }
-            if (entries == 0) throw IOException("This isn't a zip file, or it's empty")
         } catch (e: Throwable) {
-            runCatching { deleteTree(root) { _, _ -> } }
+            made.values.forEach { path -> runCatching { deleteTree(path) { _, _ -> } } }
             throw e
         }
-        return root
+        return files.toList()
+    }
+
+    private fun openZip(archive: File) = try {
+        ZipFile(archive)
+    } catch (e: ZipException) {
+        throw IOException("This isn't a zip file, or it's damaged", e)
+    }
+
+    private fun makeFolders(path: String, base: String) {
+        if (path == base || exists(path)) return
+        makeFolders(parentOf(path), base)
+        if (!route(path).mkdir(path)) throw IOException("Can't create ${nameOf(path)}")
     }
 
     private fun exists(path: String) = route(path).stat(path) != null

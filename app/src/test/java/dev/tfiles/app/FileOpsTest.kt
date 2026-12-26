@@ -154,9 +154,11 @@ class FileOpsTest {
         from.with("c.txt", "three")
         val zip = ops.zip(listOf("$from/d", "$from/c.txt"), to.path, quiet)
         assertEquals("to.zip", File(zip).name)
-        val out = ops.unzip(zip, to.path, quiet)
-        assertEquals(from.tree(), File(out).tree())
-        assertEquals("to (1)", File(ops.unzip(zip, to.path, quiet)).name.also { assertEquals("to", File(out).name) })
+        val files = ops.unzip(File(zip), to.path, "out", quiet)
+        assertEquals(from.tree(), File(to, "out").tree())
+        assertEquals(setOf("$to/out/d/a.txt", "$to/out/d/e/b.txt", "$to/out/c.txt"), files.toSet())
+        ops.unzip(File(zip), to.path, "out", quiet)
+        assertEquals(from.tree(), File(to, "out (1)").tree())
     }
 
     @Test
@@ -168,7 +170,7 @@ class FileOpsTest {
             it.putNextEntry(ZipEntry("../../escaped.txt"))
             it.write(1)
         }
-        assertThrows(IOException::class.java) { ops.unzip(evil.path, to.path, quiet) }
+        assertThrows(IOException::class.java) { ops.unzip(evil, to.path, null, quiet) }
         assertEquals(emptyList<File>(), to.listFiles()!!.toList())
         assertFalse(File(temp.root, "escaped.txt").exists())
     }
@@ -176,7 +178,37 @@ class FileOpsTest {
     @Test
     fun `a file that isn't an archive leaves nothing behind`() {
         val fake = from.with("fake.zip", "not a zip")
-        assertThrows(IOException::class.java) { ops.unzip(fake.path, to.path, quiet) }
+        assertThrows(IOException::class.java) { ops.unzip(fake, to.path, "fake", quiet) }
         assertEquals(emptyList<File>(), to.listFiles()!!.toList())
+    }
+
+    private fun zipOf(vararg entries: Pair<String, String>) = File(from, "z.zip").also { file ->
+        ZipOutputStream(file.outputStream()).use { zip ->
+            for ((name, text) in entries) {
+                zip.putNextEntry(ZipEntry(name))
+                zip.write(text.toByteArray())
+            }
+        }
+    }
+
+    @Test
+    fun `extracting without a folder keeps everything that was there`() {
+        to.with("app.apk", "mine")
+        to.with("docs/mine.txt", "mine")
+        val files = ops.unzip(zipOf("app.apk" to "new", "docs/a.txt" to "a", "docs/b.txt" to "b"), to.path, null, quiet)
+        assertEquals(
+            mapOf("app.apk" to "mine", "docs/mine.txt" to "mine", "app (1).apk" to "new", "docs (1)/a.txt" to "a", "docs (1)/b.txt" to "b"),
+            to.tree(),
+        )
+        assertEquals(listOf("$to/app (1).apk", "$to/docs (1)/a.txt", "$to/docs (1)/b.txt"), files)
+    }
+
+    @Test
+    fun `cancelling an extract only removes what it made`() {
+        to.with("a", "mine")
+        to.with("other", "mine")
+        val zip = zipOf("a" to "new", "b" to "new", "c" to "new")
+        assertThrows(IllegalStateException::class.java) { ops.unzip(zip, to.path, null) { name, _ -> check(name != "c") } }
+        assertEquals(mapOf("a" to "mine", "other" to "mine"), to.tree())
     }
 }

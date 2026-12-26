@@ -9,6 +9,8 @@ A Material 3 Expressive file manager for Android 11 and up that opens where you 
 - Opens in Downloads, or any folder you pick with **Start here** in a folder's menu. Your sort order is remembered.
 - Only ever has one copy open. Opening it again takes you back to where you were.
 - Shows each APK's icon and version, and whether it's new, an update or already installed. Install from the list, several at once if you like. Handles `.apks`, `.xapk` and `.apkm` bundles too (OBB files inside an `.xapk` aren't copied).
+- Extracts zips you share to it from other apps, into a new folder or straight into Downloads, and can install the apps inside when it's done.
+- Tap the **Folders** heading to tuck a place's folders away.
 - New downloads appear by themselves.
 - Copy, move, rename, delete, share, zip, unzip, search, pin folders, list or grid.
 - Uses your wallpaper colours, a themed icon, and predictive back.

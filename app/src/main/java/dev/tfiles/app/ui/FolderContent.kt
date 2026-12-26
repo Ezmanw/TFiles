@@ -2,7 +2,9 @@ package dev.tfiles.app.ui
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -10,6 +12,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -23,8 +26,10 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -47,6 +52,7 @@ import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -76,16 +82,43 @@ class FileActions(
     val toggle: (FileItem) -> Unit,
     val details: (FileItem) -> Unit,
     val install: (FileItem) -> Unit,
+    val toggleFolders: (String) -> Unit,
 )
 
 /** Files under one heading. The heading is null when the list isn't divided. */
-private data class Section(val title: String?, val items: List<FileItem>)
+private data class Section(val title: String?, val items: List<FileItem>, val isFolders: Boolean = false)
 
-private fun sections(items: List<FileItem>, settings: Settings): List<Section> {
-    if (!settings.dateHeaders || settings.sort.by != SortBy.Date) return listOf(Section(null, items))
-    // Folders pinned to the top aren't in date order with the files, so they get their own heading.
-    val groups = items.groupBy { if (settings.foldersFirst && it.isDir) "Folders" else dateGroup(it.modified) }
-    return groups.map { Section(it.key, it.value) }
+private fun sections(items: List<FileItem>, settings: Settings, foldersHidden: Boolean): List<Section> {
+    // Folders at the top aren't in order with the files, so they get their own heading.
+    val apart = settings.foldersFirst || foldersHidden
+    val (folders, rest) = items.partition { apart && it.isDir }
+    return buildList {
+        if (folders.isNotEmpty()) add(Section("Folders", folders, isFolders = true))
+        if (settings.dateHeaders && settings.sort.by == SortBy.Date) {
+            rest.groupBy { dateGroup(it.modified) }.forEach { (title, files) -> add(Section(title, files)) }
+        } else if (rest.isNotEmpty()) {
+            add(Section(if (folders.isEmpty()) null else "Files", rest))
+        }
+    }
+}
+
+/** Tapping this tucks the folders away, or brings them back. */
+@Composable
+private fun FoldersTitle(count: Int, hidden: Boolean, onToggle: () -> Unit, modifier: Modifier) {
+    val turn by animateFloatAsState(if (hidden) 0f else 180f, MaterialTheme.motionScheme.defaultSpatialSpec(), label = "turn")
+    Row(
+        modifier
+            .padding(top = 12.dp, bottom = 4.dp)
+            .clip(CircleShape)
+            .clickable(onClickLabel = if (hidden) "Show folders" else "Hide folders", onClick = onToggle)
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .testTag("folders"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text("Folders · $count", style = MaterialTheme.typography.titleSmallEmphasized, color = MaterialTheme.colorScheme.primary)
+        Icon(Icons.Rounded.KeyboardArrowDown, null, Modifier.size(20.dp).rotate(turn), tint = MaterialTheme.colorScheme.primary)
+    }
 }
 
 @Composable
@@ -97,8 +130,12 @@ fun FileList(
     actions: FileActions,
     contentPadding: PaddingValues,
     showFolder: Boolean = false,
+    foldersHidden: Boolean = false,
+    onToggleFolders: () -> Unit = {},
 ) {
-    val sections = remember(items, settings) { if (showFolder) listOf(Section(null, items)) else sections(items, settings) }
+    val sections = remember(items, settings, foldersHidden) {
+        if (showFolder) listOf(Section(null, items)) else sections(items, settings, foldersHidden)
+    }
     val haptics = LocalHapticFeedback.current
     val selecting = selection.isNotEmpty()
     val click = { item: FileItem -> if (selecting) actions.toggle(item) else actions.open(item) }
@@ -121,12 +158,18 @@ fun FileList(
             modifier = Modifier.fillMaxSize().testTag("files"),
         ) {
             for (section in sections) {
+                val shown = if (section.isFolders && foldersHidden) emptyList() else section.items
                 section.title?.let { title ->
                     item(key = "# $title", span = { GridItemSpan(maxLineSpan) }, contentType = "title") {
-                        GroupTitle(title, Modifier.animateItem(fade, spatial, fade))
+                        val motion = Modifier.animateItem(fade, spatial, fade)
+                        if (section.isFolders) {
+                            FoldersTitle(section.items.size, foldersHidden, onToggleFolders, motion)
+                        } else {
+                            GroupTitle(title, motion)
+                        }
                     }
                 }
-                items(section.items, key = { it.path }, contentType = { "file" }) { item ->
+                items(shown, key = { it.path }, contentType = { "file" }) { item ->
                     FileCell(
                         item, item.path in selection,
                         onClick = { click(item) },
@@ -146,12 +189,18 @@ fun FileList(
             modifier = Modifier.fillMaxSize().testTag("files"),
         ) {
             for (section in sections) {
+                val shown = if (section.isFolders && foldersHidden) emptyList() else section.items
                 section.title?.let { title ->
                     item(key = "# $title", contentType = "title") {
-                        GroupTitle(title, Modifier.animateItem(fade, spatial, fade))
+                        val motion = Modifier.animateItem(fade, spatial, fade)
+                        if (section.isFolders) {
+                            FoldersTitle(section.items.size, foldersHidden, onToggleFolders, motion)
+                        } else {
+                            GroupTitle(title, motion)
+                        }
                     }
                 }
-                itemsIndexed(section.items, key = { _, it -> it.path }, contentType = { _, _ -> "file" }) { index, item ->
+                itemsIndexed(shown, key = { _, it -> it.path }, contentType = { _, _ -> "file" }) { index, item ->
                     FileRow(
                         item = item,
                         first = index == 0,

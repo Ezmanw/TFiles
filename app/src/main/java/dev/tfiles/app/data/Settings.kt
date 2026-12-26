@@ -23,7 +23,14 @@ data class Settings(
     val shizukuInstall: Boolean = true,
     val deleteAfterInstall: Boolean = false,
     val pinned: List<String> = emptyList(),
+    /** Places whose subfolders are tucked away under one heading. */
+    val foldersHiddenIn: Set<String> = emptySet(),
+    val extractToFolder: Boolean = true,
+    val installAfterExtract: Boolean = false,
 ) {
+    fun withFoldersToggled(path: String) =
+        copy(foldersHiddenIn = if (path in foldersHiddenIn) foldersHiddenIn - path else foldersHiddenIn + path)
+
     companion object {
         val storageRoot: String get() = Environment.getExternalStorageDirectory().path
         val defaultStartFolder: String
@@ -54,6 +61,9 @@ class SettingsStore(context: Context) {
             putBoolean("shizukuInstall", next.shizukuInstall)
             putBoolean("deleteAfterInstall", next.deleteAfterInstall)
             putString("pinned", next.pinned.joinToString("\n"))
+            putString("foldersHiddenIn", next.foldersHiddenIn.joinToString("\n"))
+            putBoolean("extractToFolder", next.extractToFolder)
+            putBoolean("installAfterExtract", next.installAfterExtract)
         }
     }
 
@@ -74,9 +84,14 @@ class SettingsStore(context: Context) {
             pureBlack = prefs.getBoolean("pureBlack", base.pureBlack),
             shizukuInstall = prefs.getBoolean("shizukuInstall", base.shizukuInstall),
             deleteAfterInstall = prefs.getBoolean("deleteAfterInstall", base.deleteAfterInstall),
-            pinned = prefs.getString("pinned", null)?.split('\n')?.filter { it.isNotEmpty() } ?: base.pinned,
+            pinned = lines("pinned"),
+            foldersHiddenIn = lines("foldersHiddenIn").toSet(),
+            extractToFolder = prefs.getBoolean("extractToFolder", base.extractToFolder),
+            installAfterExtract = prefs.getBoolean("installAfterExtract", base.installAfterExtract),
         )
     }
+
+    private fun lines(key: String) = prefs.getString(key, null).orEmpty().split('\n').filter { it.isNotEmpty() }
 
     private inline fun <reified T : Enum<T>> enumOr(name: String?, default: T): T =
         enumValues<T>().firstOrNull { it.name == name } ?: default

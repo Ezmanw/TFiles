@@ -56,6 +56,7 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import dev.tfiles.app.BrowserViewModel
+import dev.tfiles.app.Extract
 import dev.tfiles.app.data.FileItem
 import dev.tfiles.app.data.Kind
 import dev.tfiles.app.data.Place
@@ -96,7 +97,7 @@ fun ToggleRow(title: String, detail: String?, checked: Boolean, first: Boolean, 
 }
 
 @Composable
-fun ViewSheet(settings: Settings, update: ((Settings) -> Settings) -> Unit, onDismiss: () -> Unit) = Sheet(onDismiss) {
+fun ViewSheet(settings: Settings, path: String, update: ((Settings) -> Settings) -> Unit, onDismiss: () -> Unit) = Sheet(onDismiss) {
     GroupTitle("Sort by")
     ConnectedChoice(SortBy.entries, settings.sort.by, { it.label }, { by ->
         // Names read best from A, everything else from the newest or largest.
@@ -112,6 +113,9 @@ fun ViewSheet(settings: Settings, update: ((Settings) -> Settings) -> Unit, onDi
     ConnectedChoice(listOf(false, true), settings.grid, { if (it) "Grid" else "List" }, { grid -> update { it.copy(grid = grid) } })
     Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         ToggleRow("Folders first", null, settings.foldersFirst, first = true, last = false) { on -> update { it.copy(foldersFirst = on) } }
+        ToggleRow("Hide folders here", "They stay one tap away, under a heading", path in settings.foldersHiddenIn, first = false, last = false) {
+            update { it.withFoldersToggled(path) }
+        }
         ToggleRow("Group by date", "When sorted by date", settings.dateHeaders, first = false, last = false) { on -> update { it.copy(dateHeaders = on) } }
         ToggleRow("Hidden files", null, settings.showHidden, first = false, last = true) { on -> update { it.copy(showHidden = on) } }
     }
@@ -229,9 +233,9 @@ fun DetailsSheet(
             }
         } else if (!item.isDir) {
             if (extensionOf(item.name) == "zip") {
-                Button(onClick = { close { model.unzip(item.path) } }, shapes = ButtonDefaults.shapes(), modifier = Modifier.weight(1f)) {
+                Button(onClick = { close { model.askToExtract(item) } }, shapes = ButtonDefaults.shapes(), modifier = Modifier.weight(1f)) {
                     Icon(Icons.Rounded.Unarchive, null, Modifier.padding(end = 8.dp).size(20.dp))
-                    Text("Extract here")
+                    Text("Extract")
                 }
             }
             FilledTonalButton(onClick = { close { model.view(context, item, chooser = true) } }, shapes = ButtonDefaults.shapes(), modifier = Modifier.weight(1f)) {
@@ -274,6 +278,35 @@ fun DetailsSheet(
         FilledTonalButton(onClick = { close { model.select(listOf(item.path)) } }, shapes = ButtonDefaults.shapes(), modifier = Modifier.weight(1f)) {
             Text("Select")
         }
+    }
+}
+
+@Composable
+fun ExtractSheet(request: Extract, settings: Settings, model: BrowserViewModel) = Sheet(model::cancelExtract) { close ->
+    val place = PlacesLoader.title(request.targetDir)
+    Text("Extract ${request.name}", style = MaterialTheme.typography.titleLargeEmphasized, modifier = Modifier.padding(horizontal = 16.dp))
+    GroupTitle("Put the files in")
+    ConnectedChoice(
+        listOf(true, false), settings.extractToFolder,
+        { if (it) "A new folder" else "Straight into $place" },
+        { inFolder -> model.updateSettings { it.copy(extractToFolder = inFolder) } },
+    )
+    Text(
+        if (settings.extractToFolder) "$place/${FileOps.stem(request.name)}" else "Folders inside the zip stay folders.",
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+    )
+    ToggleRow("Install apps when done", "Installs any APKs in the zip", settings.installAfterExtract, first = true, last = true) { on ->
+        model.updateSettings { it.copy(installAfterExtract = on) }
+    }
+    Button(
+        onClick = { close { model.extract(request) } },
+        shapes = ButtonDefaults.shapes(),
+        modifier = Modifier.padding(top = 20.dp).fillMaxWidth().testTag("extract"),
+    ) {
+        Icon(Icons.Rounded.Unarchive, null, Modifier.padding(end = 8.dp).size(20.dp))
+        Text(if (settings.installAfterExtract) "Extract and install" else "Extract")
     }
 }
 

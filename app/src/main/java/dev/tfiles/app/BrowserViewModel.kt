@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Environment
 import android.os.FileObserver
+import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
 import androidx.core.content.FileProvider
 import androidx.lifecycle.ViewModel
@@ -22,6 +23,7 @@ import dev.tfiles.app.install.ApkInfoLoader
 import dev.tfiles.app.install.InstallCancelled
 import dev.tfiles.app.ops.Conflict
 import dev.tfiles.app.ops.FileOps
+import dev.tfiles.app.ops.Progress
 import dev.tfiles.app.shizuku.ShizukuManager
 import dev.tfiles.app.shizuku.ShizukuState
 import kotlinx.coroutines.CancellationException
@@ -43,6 +45,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import java.util.UUID
 
 enum class FolderProblem { NeedsShizuku, Unreadable }
@@ -56,6 +59,9 @@ data class PasteQuestion(val clip: Clip, val target: String, val taken: List<Str
 
 data class Search(val query: String, val results: List<FileItem> = emptyList(), val running: Boolean = false)
 
+/** A zip waiting to be extracted, from [path] on this phone or [uri] in another app. */
+data class Extract(val name: String, val targetDir: String, val path: String? = null, val uri: Uri? = null)
+
 data class BrowserState(
     val stack: List<String>,
     val folders: Map<String, Folder> = emptyMap(),
@@ -63,6 +69,7 @@ data class BrowserState(
     val selection: Set<String> = emptySet(),
     val clip: Clip? = null,
     val question: PasteQuestion? = null,
+    val extract: Extract? = null,
     val search: Search? = null,
     val refreshing: Boolean = false,
     val installing: Set<String> = emptySet(),
@@ -349,11 +356,90 @@ class BrowserViewModel(private val app: App) : ViewModel() {
         }
     }
 
-    fun unzip(path: String) {
-        ops.run("Extracting ${FileOps.nameOf(path)}", onDone = ::afterChange) { progress ->
-            "Extracted to ${FileOps.nameOf(app.fileOps.unzip(path, FileOps.parentOf(path), progress))}"
+    /** Asks how to extract a zip that's already on this phone. */
+    fun askToExtract(item: FileItem) =
+        _state.update { it.copy(extract = Extract(item.name, FileOps.parentOf(item.path), path = item.path)) }
+
+    /** Asks how to extract a zip that another app shared. It always goes to Downloads. */
+    fun askToExtract(uri: Uri) {
+        val downloads = Settings.defaultStartFolder
+        jumpTo(downloads)
+        viewModelScope.launch {
+            val name = withContext(Dispatchers.IO) { sharedName(uri) }
+            if (Kind.of(name) == Kind.Apk) {
+                ops.say("That's an app, not a zip. Save it to Downloads to install it here.")
+            } else {
+                _state.update { it.copy(extract = Extract(name, downloads, uri = uri)) }
+            }
         }
     }
+
+    fun cancelExtract() = _state.update { it.copy(extract = null) }
+
+    /** The name comes from another app, so it's only used when it's a safe one. */
+    private fun sharedName(uri: Uri): String {
+        val name = try {
+            app.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+                if (it.moveToFirst()) it.getString(0) else null
+            }
+        } catch (_: RuntimeException) {
+            null
+        }
+        return name?.trim()?.takeIf { FileOps.nameProblem(it) == null } ?: "Archive.zip"
+    }
+
+    fun extract(request: Extract) {
+        val options = settings.value
+        var apps = emptyList<FileItem>()
+        ops.run(
+            "Extracting ${request.name}",
+            onDone = {
+                afterChange()
+                install(apps)
+            },
+        ) { progress ->
+            // Reading a zip properly needs a real file, which a shared one isn't.
+            val direct = request.path?.takeIf { FsRouter.of(it) === LocalFs }
+            val copy = if (direct == null) File(app.cacheDir, "incoming/${UUID.randomUUID()}.zip") else null
+            try {
+                copy?.parentFile?.mkdirs()
+                copy?.let { file -> openArchive(request).use { copyWithProgress(it, file, request.name, progress) } }
+                val files = app.fileOps.unzip(
+                    archive = copy ?: File(direct!!),
+                    targetDir = request.targetDir,
+                    folderName = if (options.extractToFolder) FileOps.stem(request.name) else null,
+                    progress = progress,
+                )
+                val found = files.filter { Kind.of(it) == Kind.Apk }
+                if (options.installAfterExtract) apps = found.mapNotNull { FsRouter.of(it).stat(it) }
+                when {
+                    options.installAfterExtract && found.isEmpty() -> "Extracted ${files(files.size)}. There are no apps in it."
+                    else -> "Extracted ${files(files.size)}"
+                }
+            } finally {
+                copy?.delete()
+            }
+        }
+    }
+
+    private fun openArchive(request: Extract): InputStream = try {
+        request.uri?.let { app.contentResolver.openInputStream(it) }
+            ?: request.path?.let { FsRouter.of(it).read(it) }
+    } catch (e: SecurityException) {
+        throw IOException("The other app didn't give access to this file", e)
+    } ?: throw IOException("Can't read ${request.name}")
+
+    /** Reports no bytes, only a name, so that this part can be cancelled too. */
+    private fun copyWithProgress(input: InputStream, file: File, name: String, progress: Progress) =
+        file.outputStream().use { output ->
+            val buffer = ByteArray(1 shl 18)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                output.write(buffer, 0, count)
+                progress.advance(name, 0)
+            }
+        }
 
     private fun files(count: Int) = if (count == 1) "1 item" else "$count items"
 

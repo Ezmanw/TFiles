@@ -59,11 +59,11 @@ class OpsManager(private val context: Context, private val scope: CoroutineScope
                 val job = launch {
                     _state.value = OpState(title)
                     startService()
-                    val size = total()
                     var done = 0L
                     var shown = 0L
                     var name = ""
                     try {
+                        val size = total()
                         val message = work { current, bytes ->
                             ensureActive()
                             done += bytes

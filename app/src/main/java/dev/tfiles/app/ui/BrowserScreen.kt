@@ -218,6 +218,7 @@ private fun BrowserScreen(model: BrowserViewModel, settings: Settings, active: B
             toggle = { model.toggleSelected(it.path) },
             details = { dialog = Dialog.Details(it) },
             install = { model.install(listOf(it)) },
+            toggleFolders = { path -> model.updateSettings { it.withFoldersToggled(path) } },
         )
     }
 
@@ -320,13 +321,14 @@ private fun BrowserScreen(model: BrowserViewModel, settings: Settings, active: B
 
     when (val shown = dialog) {
         null -> Unit
-        Dialog.View -> ViewSheet(settings, model::updateSettings) { dialog = null }
+        Dialog.View -> ViewSheet(settings, state.path, model::updateSettings) { dialog = null }
         Dialog.Places -> PlacesSheet(model, settings, state.path, model::open, onSettings) { dialog = null }
         Dialog.NewFolder -> NameDialog("New folder", "", "Create", false, model::createFolder) { dialog = null }
         is Dialog.Details -> DetailsSheet(shown.item, model, shown.item.path in state.installing) { dialog = null }
         is Dialog.Rename -> NameDialog("Rename", shown.item.name, "Rename", !shown.item.isDir, { model.rename(shown.item.path, it) }) { dialog = null }
         is Dialog.Delete -> DeleteDialog(shown.paths, { model.delete(shown.paths) }) { dialog = null }
     }
+    state.extract?.let { ExtractSheet(it, settings, model) }
     state.question?.let { ConflictDialog(it.taken, model::answer) }
 }
 
@@ -497,9 +499,10 @@ private fun Filters(state: BrowserState, settings: Settings, onFilter: (Kind?) -
     }
 }
 
+/** What "Select all" means. Leaves out hidden folders, so nobody deletes what they can't see. */
 private fun visibleItems(state: BrowserState, settings: Settings): List<FileItem> =
     state.search?.results ?: state.folder.items.orEmpty()
-        .filter { state.filter == null || it.kind == state.filter }
+        .filter { if (state.filter == null) !it.isDir || state.path !in settings.foldersHiddenIn else it.kind == state.filter }
         .arranged(settings.sort, settings.foldersFirst, settings.showHidden)
 
 @Composable
@@ -523,7 +526,9 @@ private fun FolderPage(path: String, state: BrowserState, settings: Settings, ac
             if (arranged.isEmpty()) {
                 Centered { Message(Icons.Rounded.FolderOpen, "Nothing here", if (filter == null) "This folder is empty." else "No ${filter.label} in this folder.") }
             } else {
-                FileList(arranged, settings, state.selection, state.installing, actions, padding)
+                FileList(arranged, settings, state.selection, state.installing, actions, padding, foldersHidden = filter == null && path in settings.foldersHiddenIn) {
+                    actions.toggleFolders(path)
+                }
             }
         }
     }

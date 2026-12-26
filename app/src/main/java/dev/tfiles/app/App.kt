@@ -26,6 +26,7 @@ class App : Application() {
         scope.launch(Dispatchers.IO) {
             File(cacheDir, "install").deleteRecursively()
             File(cacheDir, "shared").deleteRecursively()
+            File(cacheDir, "incoming").deleteRecursively()
         }
     }
 }

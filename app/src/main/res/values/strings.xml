@@ -3,4 +3,5 @@
     <string name="app_name">TFiles</string>
     <string name="shortcut_downloads">Downloads</string>
     <string name="shortcut_apks">APKs in Downloads</string>
+    <string name="extract">Extract with TFiles</string>
 </resources>

@@ -284,4 +284,42 @@ class ToolsScreenTest : ScreenTestBase() {
         waitForGone("backup.zip will")
         assertTrue(File(downloads, "song.flac").exists())
     }
+
+    @Test
+    fun `folders can be tucked away, and stay that way`() {
+        launch()
+        compose.onNodeWithTag("folders").performClick()
+        waitForGone("Projects")
+        waitFor("Folders · 1")
+        shoot("15-folders-hidden")
+        assertTrue(downloads.path in dev.tfiles.app.data.SettingsStore(app).state.value.foldersHiddenIn)
+        compose.onNodeWithContentDescription("More").performClick()
+        compose.onNodeWithText("Select all").performClick()
+        // The folder can't be seen, so it isn't selected.
+        waitFor("8 selected")
+        compose.onNodeWithTag("folders").performClick()
+        waitFor("Projects")
+    }
+
+    @Test
+    fun `extracts a shared zip straight into Downloads`() {
+        launch()
+        val uri = android.net.Uri.parse("content://other.app/1")
+        val bytes = java.io.ByteArrayOutputStream().also { out ->
+            java.util.zip.ZipOutputStream(out).use {
+                it.putNextEntry(java.util.zip.ZipEntry("unpacked.txt"))
+                it.write(1)
+            }
+        }.toByteArray()
+        shadowOf(app.contentResolver).registerInputStream(uri, bytes.inputStream())
+        val share = Intent(Intent.ACTION_SEND).setType("application/zip").putExtra(Intent.EXTRA_STREAM, uri)
+        scenario.onActivity { org.robolectric.util.ReflectionHelpers.callInstanceMethod<Unit>(it, "onNewIntent", org.robolectric.util.ReflectionHelpers.ClassParameter.from(Intent::class.java, share)) }
+        waitFor("Extract Archive.zip")
+        compose.onNodeWithText("Straight into Downloads").performClick()
+        compose.waitForIdle()
+        shoot("16-extract")
+        compose.onNodeWithTag("extract").performClick()
+        waitFor("unpacked.txt")
+        assertTrue(File(downloads, "unpacked.txt").exists())
+    }
 }

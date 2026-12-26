@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths xmlns:tools="http://schemas.android.com/tools">
+    <external-path name="storage" path="." />
+    <!-- SD cards and USB drives live outside the primary storage path. -->
+    <root-path name="root" path="/storage/" tools:ignore="ScopedStorage" />
+    <cache-path name="cache" path="shared/" />
+</paths>

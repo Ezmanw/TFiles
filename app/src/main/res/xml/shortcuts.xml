@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="downloads" android:enabled="true"
+        android:icon="@drawable/ic_shortcut_downloads"
+        android:shortcutShortLabel="@string/shortcut_downloads">
+        <intent android:action="android.intent.action.VIEW_DOWNLOADS"
+            android:targetPackage="dev.tfiles.app" android:targetClass="dev.tfiles.app.MainActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="apks" android:enabled="true"
+        android:icon="@drawable/ic_shortcut_apks"
+        android:shortcutShortLabel="@string/shortcut_apks">
+        <intent android:action="dev.tfiles.app.VIEW_APKS"
+            android:targetPackage="dev.tfiles.app" android:targetClass="dev.tfiles.app.MainActivity" />
+    </shortcut>
+</shortcuts>

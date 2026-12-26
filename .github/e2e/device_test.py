@@ -189,8 +189,15 @@ def survives():
     crashes = shell("logcat -d -b crash")
     (OUT / "crashes.txt").write_text(crashes)
     assert APP not in crashes, crashes[-3000:]
+    frozen = [line for line in adb("logcat", "-d").splitlines() if f"ANR in {APP}" in line]
+    assert not frozen, frozen
 
 
+# A slow emulator's own apps can freeze, and Android's message about it covers everything.
+# survives() still notices when it's TFiles that froze.
+shell("settings put global hide_error_dialogs 1")
+if any(label(n) == "Wait" for n in nodes()):
+    tap("Wait")
 adb("install", "apk/TFiles.apk")
 shell(f"appops set {APP} MANAGE_EXTERNAL_STORAGE allow")
 failed = []

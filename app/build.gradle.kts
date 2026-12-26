@@ -63,6 +63,8 @@ android {
         unitTests.all {
             it.maxHeapSize = "2g"
             it.maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceAtLeast(1)
+            // Robolectric downloads Android itself, and needs the same mirror as settings.gradle.kts.
+            it.systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2/")
             it.systemProperty("robolectric.graphicsMode", "NATIVE")
             it.systemProperty("robolectric.pixelCopyRenderMode", "hardware")
             it.systemProperty("roborazzi.test.record", "true")
